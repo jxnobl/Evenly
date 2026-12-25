@@ -6,6 +6,7 @@ import { ArrowLeft, Plus, Trash2, Loader2, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { supabase } from "@/lib/supabase";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { getErrorMessage } from "@/lib/errors";
 
 function generateSlug(title: string): string {
   const base = title
@@ -93,9 +94,9 @@ export default function NewTabPage() {
       }
 
       router.push(`/tab/${slug}`);
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      alert(err.message || "Failed to create tab. Check Supabase connection.");
+      alert(getErrorMessage(err, "Failed to create tab. Check Supabase connection."));
       setLoading(false);
     }
   };

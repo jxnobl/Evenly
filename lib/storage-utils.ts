@@ -55,6 +55,13 @@ export async function compressQrImage(file: File, maxDimension = 600, quality = 
 }
 
 /**
+ * A unique file name for a member's compressed QR image in the qr-codes bucket
+ */
+export function makeQrFileName(memberId: string): string {
+  return `${memberId}-${Math.random().toString(36).substring(2)}.webp`;
+}
+
+/**
  * Deletes a file from the qr-codes bucket given its public URL
  */
 export async function deleteQrFromStorage(publicUrl?: string | null) {

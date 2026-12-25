@@ -1,34 +1,36 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { Sun, Moon } from "lucide-react";
 
+const listeners = new Set<() => void>();
+
+function subscribe(callback: () => void) {
+  listeners.add(callback);
+  window.addEventListener("storage", callback);
+  return () => {
+    listeners.delete(callback);
+    window.removeEventListener("storage", callback);
+  };
+}
+
+function readIsDark(): boolean {
+  const saved = localStorage.getItem("theme");
+  return saved === "dark" || (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches);
+}
+
 export function ThemeToggle() {
-  const [isDark, setIsDark] = useState<boolean | null>(null);
+  // null on the server, so the first client render matches the server HTML.
+  const isDark = useSyncExternalStore<boolean | null>(subscribe, readIsDark, () => null);
 
   useEffect(() => {
-    const saved = localStorage.getItem("theme");
-    const isDarkMode = saved === "dark" || (!saved && window.matchMedia("(prefers-color-scheme: dark)").matches);
-    
-    setIsDark(isDarkMode);
-    if (isDarkMode) {
-      document.documentElement.classList.add("dark");
-    } else {
-      document.documentElement.classList.remove("dark");
-    }
-  }, []);
+    if (isDark === null) return;
+    document.documentElement.classList.toggle("dark", isDark);
+  }, [isDark]);
 
   const toggleTheme = () => {
-    const nextState = !isDark;
-    setIsDark(nextState);
-
-    if (nextState) {
-      document.documentElement.classList.add("dark");
-      localStorage.setItem("theme", "dark");
-    } else {
-      document.documentElement.classList.remove("dark");
-      localStorage.setItem("theme", "light");
-    }
+    localStorage.setItem("theme", isDark ? "light" : "dark");
+    listeners.forEach((listener) => listener());
   };
 
   if (isDark === null) {

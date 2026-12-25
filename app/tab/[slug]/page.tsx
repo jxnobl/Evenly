@@ -15,7 +15,8 @@ import Image from "next/image";
 import { QRCodeSVG } from "qrcode.react";
 import { supabase } from "@/lib/supabase";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { compressQrImage, deleteQrFromStorage } from "@/lib/storage-utils";
+import { compressQrImage, deleteQrFromStorage, makeQrFileName } from "@/lib/storage-utils";
+import { getErrorMessage } from "@/lib/errors";
 
 export const dynamic = "force-dynamic";
 
@@ -110,8 +111,6 @@ export default function TabPage() {
     if (!slug) return;
 
     try {
-      setFetchError(null);
-
       const { data: tabData, error: tabErr } = await supabase
         .from("tabs")
         .select("id, slug, title")
@@ -119,6 +118,7 @@ export default function TabPage() {
         .maybeSingle();
 
       if (tabErr) throw tabErr;
+      setFetchError(null);
       if (!tabData) {
         setTab(null);
         setLoading(false);
@@ -144,16 +144,17 @@ export default function TabPage() {
       const mems = memberData || [];
       setMembers(mems);
 
+      // Defaults for the forms, set once; functional updates keep this callback
+      // independent of them, so picking a payer doesn't reload the whole tab.
       if (mems.length > 0) {
-        if (!payerId) {
-          setPayerId(mems[0].id);
-          setSelectedMembers(mems.map((m) => m.id));
-        }
-        if (!poolTreasurerId) {
-          setPoolTreasurerId(mems[0].id);
-          setAmbagContributorId(mems[1]?.id || mems[0].id);
-        }
+        setPayerId((prev) => prev || mems[0].id);
+        setSelectedMembers((prev) => (prev.length ? prev : mems.map((m) => m.id)));
+        setPoolTreasurerId((prev) => prev || mems[0].id);
+        setAmbagContributorId((prev) => prev || mems[1]?.id || mems[0].id);
       }
+
+      const savedUser = localStorage.getItem(`user_${slug}`);
+      setCurrentMemberId(savedUser && mems.some((m) => m.id === savedUser) ? savedUser : null);
 
       const { data: rawExpenses, error: expErr } = await supabase
         .from("expenses")
@@ -164,7 +165,7 @@ export default function TabPage() {
       if (expErr) throw expErr;
 
       const expenseIds = (rawExpenses || []).map((e) => e.id);
-      let splitsByExpense: Record<string, { memberId: string; amountOwed: number }[]> = {};
+      const splitsByExpense: Record<string, { memberId: string; amountOwed: number }[]> = {};
 
       if (expenseIds.length > 0) {
         const { data: splitRows, error: splitErr } = await supabase
@@ -211,27 +212,28 @@ export default function TabPage() {
           }))
         );
       }
-    } catch (err: any) {
+    } catch (err) {
       console.error("fetchTabData error:", err);
-      setFetchError(err.message || "Failed to load tab data");
+      setFetchError(getErrorMessage(err, "Failed to load tab data"));
     } finally {
       setLoading(false);
     }
-  }, [slug, payerId, poolTreasurerId]);
+  }, [slug]);
 
   useEffect(() => {
-    fetchTabData();
-
-    const savedUser = localStorage.getItem(`user_${slug}`);
-    if (savedUser) setCurrentMemberId(savedUser);
-
+    // Load once the channel is live (or has failed), so no change is missed
+    // between the first fetch and the subscription; a reconnect reloads too.
     const channel = supabase
       .channel(`tab-realtime-${slug}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "tabs" }, () => fetchTabData())
       .on("postgres_changes", { event: "*", schema: "public", table: "expenses" }, () => fetchTabData())
       .on("postgres_changes", { event: "*", schema: "public", table: "tab_members" }, () => fetchTabData())
       .on("postgres_changes", { event: "*", schema: "public", table: "payments" }, () => fetchTabData())
-      .subscribe();
+      .subscribe((status) => {
+        if (status === "SUBSCRIBED" || status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          fetchTabData();
+        }
+      });
 
     return () => {
       supabase.removeChannel(channel);
@@ -277,8 +279,8 @@ export default function TabPage() {
       }
 
       setIsRenameModalOpen(false);
-    } catch (err: any) {
-      alert(err.message || "Failed to rename tab");
+    } catch (err) {
+      alert(getErrorMessage(err, "Failed to rename tab"));
     } finally {
       setSavingRename(false);
     }
@@ -304,8 +306,7 @@ export default function TabPage() {
         }
 
         const compressedBlob = await compressQrImage(editQrFile);
-        const randomStr = Math.random().toString(36).substring(2);
-        const fileName = `${currentMemberId}-${randomStr}.webp`;
+        const fileName = makeQrFileName(currentMemberId);
 
         const { error: uploadError } = await supabase.storage
           .from("qr-codes")
@@ -341,8 +342,8 @@ export default function TabPage() {
       if (error) throw error;
       setIsProfileModalOpen(false);
       await fetchTabData();
-    } catch (err: any) {
-      alert(err.message || "Failed to update payment info");
+    } catch (err) {
+      alert(getErrorMessage(err, "Failed to update payment info"));
     } finally {
       setSavingProfile(false);
     }
@@ -363,8 +364,8 @@ export default function TabPage() {
 
       setNewMemberName("");
       await fetchTabData();
-    } catch (err: any) {
-      alert(err.message || "Failed to add member");
+    } catch (err) {
+      alert(getErrorMessage(err, "Failed to add member"));
     } finally {
       setAddingMember(false);
     }
@@ -446,9 +447,9 @@ export default function TabPage() {
       }
 
       await fetchTabData();
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      alert(err.message || "Failed to remove member");
+      alert(getErrorMessage(err, "Failed to remove member"));
     } finally {
       setDeletingMemberId(null);
     }
@@ -483,9 +484,9 @@ export default function TabPage() {
       }
 
       router.push("/");
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      alert(err.message || "Failed to delete tab");
+      alert(getErrorMessage(err, "Failed to delete tab"));
       setIsDeletingTab(false);
     }
   };
@@ -544,8 +545,8 @@ export default function TabPage() {
       if (error) throw error;
       if (inspectingExpense?.id === id) setInspectingExpense(null);
       await fetchTabData();
-    } catch (err: any) {
-      alert(err.message || "Failed to delete entry");
+    } catch (err) {
+      alert(getErrorMessage(err, "Failed to delete entry"));
     }
   };
 
@@ -557,8 +558,8 @@ export default function TabPage() {
       const { error } = await supabase.from("payments").delete().eq("id", id);
       if (error) throw error;
       await fetchTabData();
-    } catch (err: any) {
-      alert(err.message || "Failed to undo payment");
+    } catch (err) {
+      alert(getErrorMessage(err, "Failed to undo payment"));
     }
   };
 
@@ -668,9 +669,9 @@ export default function TabPage() {
 
       setIsExpenseModalOpen(false);
       await fetchTabData();
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      alert(err.message || "Failed to save entry");
+      alert(getErrorMessage(err, "Failed to save entry"));
     } finally {
       setSubmittingExpense(false);
     }
@@ -697,8 +698,8 @@ export default function TabPage() {
       if (error) throw error;
       setActiveSettlement(null);
       await fetchTabData();
-    } catch (err: any) {
-      alert(err.message || "Failed to record payment");
+    } catch (err) {
+      alert(getErrorMessage(err, "Failed to record payment"));
     } finally {
       setSettling(false);
     }
@@ -1156,8 +1157,8 @@ export default function TabPage() {
                   setAmbagAmount("");
                   setIsPoolModalOpen(false);
                   await fetchTabData();
-                } catch (err: any) {
-                  alert(err.message || "Failed to record ambag");
+                } catch (err) {
+                  alert(getErrorMessage(err, "Failed to record ambag"));
                 } finally {
                   setSavingAmbag(false);
                 }
@@ -1487,6 +1488,7 @@ export default function TabPage() {
                 <div className="flex items-center gap-3">
                   {editQrPreview && (
                     <div className="relative w-14 h-14 rounded-xl overflow-hidden border border-black/10 dark:border-white/10 bg-black/5 shrink-0">
+                      {/* eslint-disable-next-line @next/next/no-img-element -- user-uploaded QR image from storage */}
                       <img src={editQrPreview} alt="QR Preview" className="w-full h-full object-cover" />
                     </div>
                   )}
@@ -1612,6 +1614,7 @@ export default function TabPage() {
                       className="w-40 h-40 rounded-xl overflow-hidden flex items-center justify-center bg-white cursor-zoom-in relative group"
                       title="Click to upscale QR code"
                     >
+                      {/* eslint-disable-next-line @next/next/no-img-element -- user-uploaded QR image from storage */}
                       <img 
                         src={creditor!.qr_image_url!} 
                         alt="Custom QR" 
@@ -1677,6 +1680,7 @@ export default function TabPage() {
             >
               <X size={20} />
             </button>
+            {/* eslint-disable-next-line @next/next/no-img-element -- user-uploaded QR image from storage */}
             <img 
               src={upscaledQrUrl} 
               alt="Upscaled Custom QR" 
