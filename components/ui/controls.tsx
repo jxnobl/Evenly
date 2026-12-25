@@ -3,6 +3,7 @@
 import { forwardRef, useId } from "react";
 import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/cn";
+import { formatPeso } from "@/lib/money";
 
 /* ------------------------------------------------------------------ Button */
 
@@ -11,7 +12,7 @@ type ButtonSize = "sm" | "md" | "lg";
 
 const buttonVariants: Record<ButtonVariant, string> = {
   primary:
-    "bg-brand-500 text-white shadow-[0_1px_0_rgba(255,255,255,0.25)_inset,0_8px_20px_-8px_rgba(94,106,210,0.8)] hover:bg-brand-600 disabled:bg-brand-500/50",
+    "bg-gradient-to-b from-brand-500 to-brand-600 text-white shadow-[0_1px_0_rgba(255,255,255,0.25)_inset,0_8px_20px_-8px_rgba(94,106,210,0.8)] hover:brightness-110 disabled:opacity-50 disabled:hover:brightness-100",
   secondary: "glass text-ink hover:bg-white/80 dark:hover:bg-white/[0.08]",
   ghost: "text-ink-muted hover:text-ink hover:bg-black/[0.04] dark:hover:bg-white/[0.06]",
   danger: "bg-debit text-white hover:brightness-110 disabled:opacity-50",
@@ -279,6 +280,31 @@ export function MemberPicker({
         );
       })}
     </div>
+  );
+}
+
+/* ------------------------------------------------------------------ Money */
+
+/** ₱1,662.00 with the centavos set back, so the pesos read first. */
+export function Money({
+  value,
+  sign,
+  className,
+  centsClassName = "opacity-50",
+}: {
+  value: number;
+  sign?: "+" | "−";
+  className?: string;
+  centsClassName?: string;
+}) {
+  const text = formatPeso(Math.abs(value));
+  const dot = text.lastIndexOf(".");
+  return (
+    <span className={cn("tabular-nums", className)}>
+      {sign}
+      {text.slice(0, dot)}
+      <span className={centsClassName}>{text.slice(dot)}</span>
+    </span>
   );
 }
 

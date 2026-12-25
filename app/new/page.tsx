@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, Plus, X } from "lucide-react";
+import { ArrowLeft, Plus, Sparkles, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
 import { getErrorMessage } from "@/lib/errors";
 import { rememberTab } from "@/lib/recent-tabs";
@@ -77,7 +77,7 @@ export default function NewTabPage() {
   const filled = names.filter((n) => n.trim()).length;
 
   return (
-    <main className="mx-auto min-h-dvh max-w-lg px-5 pb-10 pt-[max(1rem,env(safe-area-inset-top))]">
+    <main className="mx-auto min-h-dvh max-w-lg px-5 pb-10 pt-[max(0.5rem,env(safe-area-inset-top))] lg:pt-10">
       <header className="flex h-14 items-center justify-between">
         <Link
           href="/"
@@ -89,8 +89,11 @@ export default function NewTabPage() {
         <ThemeToggle />
       </header>
 
-      <div className="pb-6 pt-4 animate-rise-in">
-        <h1 className="text-[28px] font-semibold tracking-[-0.03em] text-ink">New tab</h1>
+      <div className="pb-7 pt-4 animate-rise-in">
+        <span className="flex size-12 items-center justify-center rounded-2xl bg-gradient-to-br from-brand-400 to-brand-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_10px_24px_-10px_rgba(94,106,210,0.9)]">
+          <Sparkles className="size-5" />
+        </span>
+        <h1 className="mt-5 text-[32px] font-semibold leading-tight tracking-[-0.035em] text-ink">New tab</h1>
         <p className="mt-1.5 text-[15px] text-ink-muted">Name it and add who&apos;s in. You can add more people later.</p>
       </div>
 
@@ -165,8 +168,11 @@ export default function NewTabPage() {
         )}
 
         <Button type="submit" size="lg" block loading={saving}>
-          Create tab
+          Create tab{filled >= 2 ? ` for ${filled}` : ""}
         </Button>
+        <p className="text-center text-[12px] text-ink-faint">
+          Anyone with the link can view and add to this tab. No accounts needed.
+        </p>
       </form>
     </main>
   );

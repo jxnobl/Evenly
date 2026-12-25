@@ -71,7 +71,7 @@ export default function TabPage() {
   const storedMeId = useSyncExternalStore(
     subscribeIdentity,
     () => localStorage.getItem(`user_${slug}`),
-    () => null
+    () => null,
   );
   const [sheet, setSheet] = useState<OpenSheet>(null);
   const [sheetKey, setSheetKey] = useState(0);
@@ -118,7 +118,7 @@ export default function TabPage() {
 
   if (state.status === "loading") {
     return (
-      <main className="mx-auto max-w-lg px-5">
+      <main className="mx-auto max-w-lg px-5 lg:max-w-6xl lg:px-8">
         <TabSkeleton />
       </main>
     );
@@ -148,7 +148,10 @@ export default function TabPage() {
                 Try again
               </button>
             )}
-            <Link href="/" className="glass inline-flex h-11 items-center rounded-xl px-4 text-sm font-semibold text-ink">
+            <Link
+              href="/"
+              className="glass inline-flex h-11 items-center rounded-xl px-4 text-sm font-semibold text-ink"
+            >
               All tabs
             </Link>
           </div>
@@ -204,9 +207,17 @@ export default function TabPage() {
   };
 
   const defaultPayer = meId ?? members[0]?.id ?? "";
+  const myShare = meId
+    ? roundMoney(
+        entries
+          .filter((e) => !e.is_income)
+          .reduce((sum, e) => sum + (e.splits.find((s) => s.memberId === meId)?.amountOwed ?? 0), 0),
+      )
+    : 0;
+  const addExpense = () => open({ type: "entry", entry: null, kind: "expense" });
 
   return (
-    <main className="mx-auto max-w-lg px-5 pb-36">
+    <main className="mx-auto max-w-lg px-5 pb-36 lg:max-w-6xl lg:px-8 lg:pb-16">
       <TabHeader
         title={tab.title}
         members={members}
@@ -214,34 +225,42 @@ export default function TabPage() {
         onShare={share}
         onRename={() => open({ type: "rename" })}
         onDelete={deleteTab}
+        onAddExpense={addExpense}
+        onMore={() => open({ type: "more" })}
       />
 
-      <div className="space-y-7">
-        <BalanceHero
-          members={members}
-          meId={meId}
-          balance={meId ? balances[meId] ?? 0 : 0}
-          totalSpent={totalSpent}
-          entryCount={entries.length}
-          onClaim={(id) => setIdentity(slug, id)}
-          onSwitch={() => setIdentity(slug, null)}
-          onPaymentDetails={() => open({ type: "profile" })}
-        />
+      <div className="grid gap-8 lg:grid-cols-[minmax(0,26rem)_minmax(0,1fr)] lg:items-start lg:gap-10">
+        <div className="space-y-8">
+          <BalanceHero
+            members={members}
+            meId={meId}
+            balance={meId ? (balances[meId] ?? 0) : 0}
+            settlements={settlements}
+            nameOf={nameOf}
+            totalSpent={totalSpent}
+            myShare={myShare}
+            entryCount={entries.length}
+            onClaim={(id) => setIdentity(slug, id)}
+            onSwitch={() => setIdentity(slug, null)}
+            onPaymentDetails={() => open({ type: "profile" })}
+            onSettle={(s) => open({ type: "settle", settlement: s })}
+          />
 
-        <SettleUpCard
-          settlements={settlements}
-          meId={meId}
-          nameOf={nameOf}
-          onSettle={(s) => open({ type: "settle", settlement: s })}
-        />
+          <SettleUpCard
+            settlements={settlements}
+            meId={meId}
+            nameOf={nameOf}
+            onSettle={(s) => open({ type: "settle", settlement: s })}
+          />
 
-        <FundCard
-          holder={holder}
-          fund={fund}
-          onSetUp={() => open({ type: "fund", view: "setup" })}
-          onContribute={() => open({ type: "fund", view: "contribute" })}
-          onManage={() => open({ type: "fund", view: "manage" })}
-        />
+          <FundCard
+            holder={holder}
+            fund={fund}
+            onSetUp={() => open({ type: "fund", view: "setup" })}
+            onContribute={() => open({ type: "fund", view: "contribute" })}
+            onManage={() => open({ type: "fund", view: "manage" })}
+          />
+        </div>
 
         <Activity
           entries={entries}
@@ -253,13 +272,11 @@ export default function TabPage() {
           onShowAll={() => setActivityLimit(Infinity)}
           onOpenEntry={(entry) => open({ type: "entry-detail", entry })}
           onOpenPayment={(payment) => open({ type: "payment-detail", payment })}
+          onAddExpense={addExpense}
         />
       </div>
 
-      <BottomBar
-        onAddExpense={() => open({ type: "entry", entry: null, kind: "expense" })}
-        onMore={() => open({ type: "more" })}
-      />
+      <BottomBar onAddExpense={addExpense} onMore={() => open({ type: "more" })} />
 
       {sheet?.type === "entry" && (
         <EntrySheet
@@ -332,9 +349,7 @@ export default function TabPage() {
           onSaved={refresh}
         />
       )}
-      {sheet?.type === "profile" && me && (
-        <ProfileSheet key={sheetKey} member={me} onClose={close} onSaved={refresh} />
-      )}
+      {sheet?.type === "profile" && me && <ProfileSheet key={sheetKey} member={me} onClose={close} onSaved={refresh} />}
       {sheet?.type === "rename" && (
         <RenameSheet key={sheetKey} tabId={tab.id} title={tab.title} onClose={close} onSaved={refresh} />
       )}
