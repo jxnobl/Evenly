@@ -57,6 +57,8 @@ create table if not exists public.payments (
 -- Columns added after the first version of this file (no-ops on a fresh install).
 alter table public.tabs     add column if not exists currency  text    not null default 'PHP';
 alter table public.expenses add column if not exists is_income boolean not null default false;
+alter table public.tabs     add column if not exists fund_holder_id uuid references public.tab_members (id) on delete set null;
+alter table public.payments add column if not exists kind text check (kind is null or kind in ('settlement', 'contribution'));
 
 create index if not exists tab_members_tab_id_idx       on public.tab_members (tab_id);
 create index if not exists expenses_tab_id_idx          on public.expenses (tab_id);
