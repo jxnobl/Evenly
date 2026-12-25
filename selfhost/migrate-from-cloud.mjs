@@ -32,32 +32,29 @@ const options = { auth: { persistSession: false, autoRefreshToken: false } };
 const oldDb = createClient(OLD_URL, OLD_KEY, options);
 const newDb = createClient(NEW_URL, NEW_KEY, options);
 
-// Column lists per table, from PostgREST's OpenAPI description.
-async function columns(url, key) {
-  const res = await fetch(`${url}/rest/v1/`, {
-    headers: { apikey: key, Authorization: `Bearer ${key}`, Accept: "application/openapi+json" },
-  });
-  if (!res.ok) throw new Error(`${url}/rest/v1/ answered ${res.status}: ${await res.text()}`);
-  const spec = await res.json();
-  const defs = spec.definitions ?? spec.components?.schemas ?? {};
-  return Object.fromEntries(TABLES.map((t) => [t, Object.keys(defs[t]?.properties ?? {})]));
-}
-
-async function checkSchema() {
-  const [oldCols, newCols] = await Promise.all([columns(OLD_URL, OLD_KEY), columns(NEW_URL, NEW_KEY)]);
+// Every column the old rows use must exist on the new server. Supabase Cloud no
+// longer lists tables to the anon key, so take the old columns from the rows
+// themselves and ask the new server about each one.
+async function checkSchema(data) {
   let problems = 0;
   for (const t of TABLES) {
-    if (newCols[t].length === 0) {
-      console.error(`  ✗ ${t}: table missing on the new server (did you run selfhost/schema.sql?)`);
+    const { error: tableError } = await newDb.from(t).select("*").limit(0);
+    if (tableError) {
+      console.error(`  ✗ ${t}: not found on the new server (did you run selfhost/schema.sql?) ${tableError.message}`);
       problems++;
       continue;
     }
-    const missing = oldCols[t].filter((c) => !newCols[t].includes(c));
+    const used = [...new Set(data[t].flatMap((row) => Object.keys(row)))];
+    const missing = [];
+    for (const column of used) {
+      const { error } = await newDb.from(t).select(column).limit(0);
+      if (error) missing.push(column);
+    }
     if (missing.length) {
       console.error(`  ✗ ${t}: new server lacks column(s) ${missing.join(", ")}`);
       problems++;
     } else {
-      console.log(`  ✓ ${t}`);
+      console.log(`  ✓ ${t} (${data[t].length} rows)`);
     }
   }
   if (problems && !force) {
@@ -112,11 +109,12 @@ async function copyQrImages(members) {
   return copied;
 }
 
-console.log(`From ${OLD_URL}\nTo   ${NEW_URL}\n\nChecking columns...`);
-await checkSchema();
-
+console.log(`From ${OLD_URL}\nTo   ${NEW_URL}\n\nReading the old project...`);
 const data = {};
 for (const t of TABLES) data[t] = await readAll(t);
+
+console.log("Checking columns...");
+await checkSchema(data);
 
 console.log("\nCopying QR images...");
 console.log(`  ${await copyQrImages(data.tab_members)} image(s) copied`);

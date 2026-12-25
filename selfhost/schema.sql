@@ -1,9 +1,9 @@
 -- Evenly schema for a self-hosted Supabase.
 -- Run once in Studio (SQL Editor) after the stack is up. Safe to re-run.
 --
--- Rebuilt from what the app reads and writes (app/page.tsx, app/tab/[slug]/page.tsx).
--- migrate-from-cloud.mjs compares these columns against the old cloud project
--- before copying data, so a mismatch is reported rather than silently lost.
+-- Matches the columns of the Supabase Cloud project as of Dec 2026.
+-- migrate-from-cloud.mjs checks the new tables have every column the old rows
+-- have before copying, so a mismatch is reported rather than silently lost.
 
 create extension if not exists pgcrypto;
 
@@ -13,6 +13,7 @@ create table if not exists public.tabs (
   id         uuid primary key default gen_random_uuid(),
   slug       text not null unique,
   title      text not null,
+  currency   text not null default 'PHP',
   created_at timestamptz not null default now()
 );
 
@@ -32,6 +33,7 @@ create table if not exists public.expenses (
   payer_member_id uuid not null references public.tab_members (id) on delete cascade,
   title           text,
   amount          numeric(12, 2) not null,
+  is_income       boolean not null default false,
   created_at      timestamptz not null default now()
 );
 
@@ -51,6 +53,10 @@ create table if not exists public.payments (
   amount      numeric(12, 2) not null,
   created_at  timestamptz not null default now()
 );
+
+-- Columns added after the first version of this file (no-ops on a fresh install).
+alter table public.tabs     add column if not exists currency  text    not null default 'PHP';
+alter table public.expenses add column if not exists is_income boolean not null default false;
 
 create index if not exists tab_members_tab_id_idx       on public.tab_members (tab_id);
 create index if not exists expenses_tab_id_idx          on public.expenses (tab_id);
