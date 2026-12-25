@@ -1,12 +1,13 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
 import { Plus, X, ArrowRight, Loader2, Users } from "lucide-react";
 import Link from "next/link";
 import Image from "next/image";
 import { ThemeToggle } from "@/components/theme-toggle";
+import { getErrorMessage } from "@/lib/errors";
 
 interface RecentTab {
   slug: string;
@@ -14,22 +15,37 @@ interface RecentTab {
   lastVisited?: number;
 }
 
+const NO_TABS: RecentTab[] = [];
+let cachedRaw: string | null = null;
+let cachedTabs: RecentTab[] = NO_TABS;
+
+function readRecentTabs(): RecentTab[] {
+  const raw = localStorage.getItem("evenly_recent_tabs");
+  if (raw !== cachedRaw) {
+    cachedRaw = raw;
+    try {
+      const parsed = JSON.parse(raw || "[]");
+      cachedTabs = Array.isArray(parsed) ? parsed : NO_TABS;
+    } catch (e) {
+      console.error("Failed to read recent tabs:", e);
+      cachedTabs = NO_TABS;
+    }
+  }
+  return cachedTabs;
+}
+
+function subscribeRecentTabs(callback: () => void) {
+  window.addEventListener("storage", callback);
+  return () => window.removeEventListener("storage", callback);
+}
+
 export default function Home() {
   const router = useRouter();
   const [title, setTitle] = useState("");
   const [members, setMembers] = useState<string[]>(["", ""]);
-  const [recentTabs, setRecentTabs] = useState<RecentTab[]>([]);
+  const recentTabs = useSyncExternalStore(subscribeRecentTabs, readRecentTabs, () => NO_TABS);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem("evenly_recent_tabs") || "[]");
-      setRecentTabs(saved);
-    } catch (e) {
-      console.error("Failed to read recent tabs:", e);
-    }
-  }, []);
 
   const handleAddMember = () => {
     setMembers([...members, ""]);
@@ -92,9 +108,9 @@ export default function Home() {
       }
 
       router.push(`/tab/${generatedSlug}`);
-    } catch (err: any) {
+    } catch (err) {
       console.error("Tab creation failed:", err);
-      setErrorMessage(err.message || "Failed to create tab. Check connection.");
+      setErrorMessage(getErrorMessage(err, "Failed to create tab. Check connection."));
       setLoading(false);
     }
   };
