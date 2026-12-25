@@ -1,11 +1,14 @@
 import { createClient } from "@supabase/supabase-js";
 
-const supabaseUrl =
-  process.env.NEXT_PUBLIC_SUPABASE_URL ||
-  "https://ndxtjumhcjsdczwykcjl.supabase.co";
+// Set in .env.local (local) and in Vercel's Environment Variables (live site).
+// Next.js only inlines NEXT_PUBLIC_ variables when they are read by name like this.
+const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
 
-const supabaseAnonKey =
-  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im5keHRqdW1oY2pzZGN6d3lrY2psIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODg1OTE3NDEsImV4cCI6MjEwNDE2Nzc0MX0.ZJZGCaiEcDui3xHr0hcAthGdJEFQtFA39o4qlrtBiRE";
+if (!supabaseUrl || !supabaseAnonKey) {
+  throw new Error(
+    "Missing NEXT_PUBLIC_SUPABASE_URL or NEXT_PUBLIC_SUPABASE_ANON_KEY. Set them in .env.local and in Vercel."
+  );
+}
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey);
