@@ -2,6 +2,7 @@
 
 import { useEffect, useSyncExternalStore } from "react";
 import { Sun, Moon } from "lucide-react";
+import { IconButton } from "@/components/ui/controls";
 
 const listeners = new Set<() => void>();
 
@@ -34,17 +35,12 @@ export function ThemeToggle() {
   };
 
   if (isDark === null) {
-    return <div className="w-9 h-9" />;
+    return <span className="inline-block size-10" aria-hidden />;
   }
 
   return (
-    <button
-      onClick={toggleTheme}
-      type="button"
-      aria-label="Toggle theme"
-      className="p-2 rounded-xl bg-black/5 dark:bg-white/[0.04] border border-black/5 dark:border-white/10 text-slate-600 dark:text-slate-300 hover:text-emerald-500 dark:hover:text-emerald-400 active:scale-95 transition"
-    >
-      {isDark ? <Sun size={17} /> : <Moon size={17} />}
-    </button>
+    <IconButton label={isDark ? "Switch to light mode" : "Switch to dark mode"} onClick={toggleTheme}>
+      {isDark ? <Sun className="size-[18px]" /> : <Moon className="size-[18px]" />}
+    </IconButton>
   );
 }

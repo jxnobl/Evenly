@@ -3,262 +3,214 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import Image from "next/image";
-import { Plus, History, ArrowRight, Trash2, CheckCircle2, Clock } from "lucide-react";
+import { ChevronRight, Link2, Plus, Users, Wallet, X } from "lucide-react";
 import { supabase } from "@/lib/supabase";
-import { computeSettlements, Member, Expense, PaymentRecord } from "@/lib/algorithm";
+import { computeSettlements, type Expense, type Split } from "@/lib/algorithm";
+import { toBalanceEntries, type TabEntry } from "@/lib/tab-data";
+import { formatPeso } from "@/lib/money";
+import { forgetTab, readRecentTabs, serverRecentTabs, subscribeRecentTabs, type RecentTab } from "@/lib/recent-tabs";
 import { ThemeToggle } from "@/components/theme-toggle";
-
-interface RecentTab {
-  slug: string;
-  title: string;
-  lastVisited: number;
-}
+import { Card, IconButton } from "@/components/ui/controls";
+import { cn } from "@/lib/cn";
 
 interface TabStatus {
-  isSettled: boolean;
-  unsettledAmount: number;
-  loading: boolean;
+  outstanding: number;
+  members: number;
 }
 
-const RECENT_TABS_KEY = "evenly_recent_tabs";
-const NO_TABS: RecentTab[] = [];
-const recentTabsListeners = new Set<() => void>();
-let cachedRaw: string | null = null;
-let cachedTabs: RecentTab[] = NO_TABS;
+/** How much is still unsettled in each recent tab, in as few queries as possible. */
+async function fetchStatuses(tabs: RecentTab[]): Promise<Record<string, TabStatus>> {
+  const result: Record<string, TabStatus> = {};
+  if (tabs.length === 0) return result;
 
-function readRecentTabs(): RecentTab[] {
-  const raw = localStorage.getItem(RECENT_TABS_KEY);
-  if (raw !== cachedRaw) {
-    cachedRaw = raw;
-    try {
-      const parsed = JSON.parse(raw || "[]");
-      cachedTabs = Array.isArray(parsed) ? parsed : NO_TABS;
-    } catch (e) {
-      console.error("Failed to read tabs from localStorage:", e);
-      cachedTabs = NO_TABS;
-    }
+  const { data: rows, error } = await supabase.from("tabs").select("id, slug").in("slug", tabs.map((t) => t.slug));
+  if (error || !rows?.length) return result;
+  const tabIds = rows.map((t) => t.id);
+
+  const [membersRes, entriesRes, paymentsRes] = await Promise.all([
+    supabase.from("tab_members").select("id, tab_id, name").in("tab_id", tabIds),
+    supabase.from("expenses").select("id, tab_id, payer_member_id, amount, is_income").in("tab_id", tabIds),
+    supabase.from("payments").select("tab_id, payer_id, receiver_id, amount").in("tab_id", tabIds),
+  ]);
+  const entryIds = (entriesRes.data ?? []).map((e) => e.id);
+  const splitsRes = entryIds.length
+    ? await supabase.from("expense_splits").select("expense_id, member_id, amount_owed").in("expense_id", entryIds)
+    : { data: [] as { expense_id: string; member_id: string; amount_owed: number }[] };
+
+  const splits: Record<string, Split[]> = {};
+  for (const s of splitsRes.data ?? []) {
+    (splits[s.expense_id] ??= []).push({ memberId: s.member_id, amountOwed: Number(s.amount_owed) });
   }
-  return cachedTabs;
-}
 
-function subscribeRecentTabs(callback: () => void) {
-  recentTabsListeners.add(callback);
-  window.addEventListener("storage", callback);
-  return () => {
-    recentTabsListeners.delete(callback);
-    window.removeEventListener("storage", callback);
-  };
-}
-
-function writeRecentTabs(tabs: RecentTab[]) {
-  localStorage.setItem(RECENT_TABS_KEY, JSON.stringify(tabs));
-  recentTabsListeners.forEach((listener) => listener());
-}
-
-async function fetchTabsSettlementStatus(tabs: RecentTab[]): Promise<Record<string, TabStatus>> {
-  const statuses: Record<string, TabStatus> = {};
-  if (tabs.length === 0) return statuses;
-
-  try {
-    const slugs = tabs.map((t) => t.slug);
-
-    const { data: tabsData, error: tabErr } = await supabase
-      .from("tabs")
-      .select("id, slug")
-      .in("slug", slugs);
-
-    if (tabErr || !tabsData || tabsData.length === 0) return statuses;
-
-    const tabIds = tabsData.map((t) => t.id);
-
-    const [membersRes, expensesRes, paymentsRes] = await Promise.all([
-      supabase.from("tab_members").select("id, tab_id, name").in("tab_id", tabIds),
-      supabase.from("expenses").select("id, tab_id, payer_member_id, amount").in("tab_id", tabIds),
-      supabase.from("payments").select("tab_id, payer_id, receiver_id, amount").in("tab_id", tabIds),
-    ]);
-
-    const expenseIds = (expensesRes.data || []).map((e) => e.id);
-    const splitsRes = expenseIds.length
-      ? await supabase.from("expense_splits").select("expense_id, member_id, amount_owed").in("expense_id", expenseIds)
-      : { data: [] as { expense_id: string; member_id: string; amount_owed: number }[] };
-
-    const membersByTab: Record<string, Member[]> = {};
-    (membersRes.data || []).forEach((m) => {
-      if (!membersByTab[m.tab_id]) membersByTab[m.tab_id] = [];
-      membersByTab[m.tab_id].push({ id: m.id, name: m.name });
-    });
-
-    const splitsByExpense: Record<string, { memberId: string; amountOwed: number }[]> = {};
-    (splitsRes.data || []).forEach((s) => {
-      if (!splitsByExpense[s.expense_id]) splitsByExpense[s.expense_id] = [];
-      splitsByExpense[s.expense_id].push({
-        memberId: s.member_id,
-        amountOwed: Number(s.amount_owed),
-      });
-    });
-
-    const expensesByTab: Record<string, Expense[]> = {};
-    (expensesRes.data || []).forEach((e) => {
-      if (!expensesByTab[e.tab_id]) expensesByTab[e.tab_id] = [];
-      expensesByTab[e.tab_id].push({
+  for (const tab of rows) {
+    const members = (membersRes.data ?? []).filter((m) => m.tab_id === tab.id);
+    const entries: TabEntry[] = (entriesRes.data ?? [])
+      .filter((e) => e.tab_id === tab.id)
+      .map((e) => ({
         id: e.id,
+        title: "",
+        created_at: "",
         payerMemberId: e.payer_member_id,
         amount: Number(e.amount),
-        splits: splitsByExpense[e.id] || [],
-      });
-    });
+        is_income: Boolean(e.is_income),
+        splits: splits[e.id] ?? [],
+      }));
+    const payments = (paymentsRes.data ?? [])
+      .filter((p) => p.tab_id === tab.id)
+      .map((p) => ({ payer_id: p.payer_id, receiver_id: p.receiver_id, amount: Number(p.amount) }));
 
-    const paymentsByTab: Record<string, PaymentRecord[]> = {};
-    (paymentsRes.data || []).forEach((p) => {
-      if (!paymentsByTab[p.tab_id]) paymentsByTab[p.tab_id] = [];
-      paymentsByTab[p.tab_id].push({
-        payer_id: p.payer_id,
-        receiver_id: p.receiver_id,
-        amount: Number(p.amount),
-      });
-    });
-
-    tabsData.forEach((t) => {
-      const mems = membersByTab[t.id] || [];
-      const exps = expensesByTab[t.id] || [];
-      const pays = paymentsByTab[t.id] || [];
-
-      const settlements = computeSettlements(mems, exps, pays);
-      const totalRemaining = settlements.reduce((sum, s) => sum + s.amount, 0);
-
-      statuses[t.slug] = {
-        isSettled: settlements.length === 0,
-        unsettledAmount: Math.round(totalRemaining * 100) / 100,
-        loading: false,
-      };
-    });
-
-  } catch (err) {
-    console.error("Failed to load status for tabs:", err);
+    const balanceEntries: Expense[] = toBalanceEntries(entries);
+    const settlements = computeSettlements(members, balanceEntries, payments);
+    result[tab.slug] = {
+      outstanding: settlements.reduce((sum, s) => sum + s.amount, 0),
+      members: members.length,
+    };
   }
-  return statuses;
+  return result;
 }
 
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+function timeAgo(timestamp: number) {
+  const minutes = Math.round((timestamp - Date.now()) / 60000);
+  if (Math.abs(minutes) < 60) return relative.format(minutes, "minute");
+  const hours = Math.round(minutes / 60);
+  if (Math.abs(hours) < 24) return relative.format(hours, "hour");
+  const days = Math.round(hours / 24);
+  if (Math.abs(days) < 30) return relative.format(days, "day");
+  return new Date(timestamp).toLocaleDateString("en-PH", { month: "short", day: "numeric" });
+}
+
+const features = [
+  { icon: Link2, title: "Share a link", body: "Friends open it and join. No accounts, no app to install." },
+  { icon: Wallet, title: "Run a group fund", body: "Collect ambag upfront and see what's left as you spend." },
+  { icon: Users, title: "Settle in fewer transfers", body: "Evenly works out who pays whom, via GCash, Maya or QR Ph." },
+];
+
 export default function HomePage() {
-  const recentTabs = useSyncExternalStore(subscribeRecentTabs, readRecentTabs, () => NO_TABS);
-  const [tabStatuses, setTabStatuses] = useState<Record<string, TabStatus>>({});
+  const recentTabs = useSyncExternalStore(subscribeRecentTabs, readRecentTabs, serverRecentTabs);
+  const [statuses, setStatuses] = useState<Record<string, TabStatus>>({});
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    fetchTabsSettlementStatus(recentTabs).then((statuses) => {
-      if (!cancelled) setTabStatuses((prev) => ({ ...prev, ...statuses }));
-    });
+    fetchStatuses(recentTabs)
+      .then((next) => {
+        if (!cancelled) setStatuses((prev) => ({ ...prev, ...next }));
+      })
+      .catch((err) => console.error("Failed to load tab statuses:", err));
     return () => {
       cancelled = true;
     };
   }, [recentTabs]);
 
-  const removeRecentTab = (slugToRemove: string, e: React.MouseEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    writeRecentTabs(recentTabs.filter((t) => t.slug !== slugToRemove));
-  };
+  const hasTabs = recentTabs.length > 0;
 
   return (
-    <main className="min-h-screen max-w-md mx-auto p-5 pb-24 relative flex flex-col justify-between">
-      <div className="space-y-6">
-        <header className="flex items-center justify-between pt-2">
-          <div className="flex items-center gap-2.5">
-            <Image
-              src="/icon.svg"
-              alt="Evenly Logo"
-              width={26}
-              height={26}
-              className="rounded-md"
-              priority
-            />
-            <span className="font-extrabold text-lg tracking-tight text-slate-900 dark:text-white">Evenly</span>
-          </div>
-          <ThemeToggle />
-        </header>
+    <main className="mx-auto flex min-h-dvh max-w-lg flex-col px-5 pb-10 pt-[max(1rem,env(safe-area-inset-top))]">
+      <header className="flex h-14 items-center justify-between">
+        <div className="flex items-center gap-2.5">
+          <Image src="/icon.svg" alt="" width={30} height={30} className="rounded-[9px]" priority />
+          <span className="text-[17px] font-semibold tracking-[-0.02em] text-ink">Evenly</span>
+        </div>
+        <ThemeToggle />
+      </header>
 
-        <section className="space-y-2 py-4">
-          <h1 className="text-2xl font-black text-slate-900 dark:text-white leading-tight tracking-tight">
-            Split expenses without friction.
-          </h1>
-          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            No sign-ups, no apps to install. Create a tab, share the link, and settle debts instantly via GCash, Maya, or QR Ph.
-          </p>
-        </section>
-
+      <section className="pb-8 pt-10 animate-rise-in">
+        <h1 className="text-[34px] font-semibold leading-[1.08] tracking-[-0.035em] text-ink">
+          Split the bill.
+          <br />
+          <span className="text-ink-muted">Keep the friends.</span>
+        </h1>
+        <p className="mt-4 max-w-sm text-[15px] leading-relaxed text-ink-muted">
+          Track shared expenses, run a group fund, and settle up with GCash, Maya or QR Ph.
+        </p>
         <Link
           href="/new"
-          className="w-full bg-emerald-500 hover:bg-emerald-400 text-black font-bold py-3.5 rounded-2xl flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 active:scale-[0.98] transition text-sm"
+          className="mt-7 inline-flex h-[52px] items-center gap-2 rounded-2xl bg-brand-500 px-6 text-[15px] font-semibold text-white shadow-[0_1px_0_rgba(255,255,255,0.25)_inset,0_10px_24px_-10px_rgba(94,106,210,0.9)] transition hover:bg-brand-600 active:scale-[0.98]"
         >
-          <Plus size={18} /> Create a Tab
+          <Plus className="size-[18px]" /> New tab
         </Link>
+      </section>
 
-        {recentTabs.length > 0 && (
-          <section className="space-y-3 pt-2">
-            <div className="flex items-center justify-between">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 flex items-center gap-1.5">
-                <History size={14} className="text-emerald-500" /> Recent Tabs
-              </h2>
-              <span className="text-[11px] text-slate-400 font-mono">{recentTabs.length} tabs</span>
-            </div>
+      {hasTabs ? (
+        <section className="space-y-3 animate-rise-in [animation-delay:60ms]">
+          <div className="flex items-center justify-between px-1">
+            <h2 className="text-[15px] font-semibold tracking-[-0.01em] text-ink">Your tabs</h2>
+            <button
+              type="button"
+              onClick={() => setEditing((v) => !v)}
+              className="text-[13px] font-medium text-brand-600 dark:text-brand-300"
+            >
+              {editing ? "Done" : "Edit"}
+            </button>
+          </div>
 
-            <div className="space-y-2.5">
-              {recentTabs.map((tab) => {
-                const status = tabStatuses[tab.slug];
-
-                return (
+          <Card className="divide-y divide-[var(--hairline)] overflow-hidden">
+            {recentTabs.map((tab) => {
+              const status = statuses[tab.slug];
+              const settled = status && status.outstanding < 0.01;
+              return (
+                <div key={tab.slug} className="relative flex items-center">
                   <Link
-                    key={tab.slug}
                     href={`/tab/${tab.slug}`}
-                    className="group block p-4 rounded-2xl bg-white dark:bg-white/[0.02] border border-black/5 dark:border-white/5 hover:border-emerald-500/30 transition duration-200 shadow-sm relative overflow-hidden"
+                    className="flex min-w-0 flex-1 items-center gap-3.5 px-4 py-3.5 transition hover:bg-white/40 dark:hover:bg-white/[0.03]"
                   >
-                    <div className="flex items-center justify-between">
-                      <div className="space-y-1 pr-2">
-                        <h3 className="font-semibold text-sm text-slate-900 dark:text-white group-hover:text-emerald-500 transition">
-                          {tab.title}
-                        </h3>
-
+                    <span className="flex size-11 shrink-0 items-center justify-center rounded-2xl bg-brand-500/12 text-[15px] font-semibold text-brand-600 dark:bg-brand-500/20 dark:text-brand-200">
+                      {tab.title.trim().charAt(0).toUpperCase() || "T"}
+                    </span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[15px] font-medium text-ink">{tab.title}</span>
+                      <span className="mt-0.5 flex items-center gap-1.5 text-[13px] text-ink-faint">
                         {status ? (
-                          status.isSettled ? (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full">
-                              <CheckCircle2 size={12} /> All settled
+                          <>
+                            <span className={cn(settled ? "text-credit dark:text-credit-soft" : "text-ink-muted")}>
+                              {settled ? "All settled" : `${formatPeso(status.outstanding)} to settle`}
                             </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-full">
-                              <Clock size={12} /> ₱{status.unsettledAmount.toFixed(2)} unsettled
-                            </span>
-                          )
-                        ) : (
-                          <span className="text-[11px] text-slate-400 animate-pulse">View tab &rarr;</span>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-2">
-                        <button
-                          onClick={(e) => removeRecentTab(tab.slug, e)}
-                          className="p-1.5 text-slate-300 hover:text-rose-500 opacity-0 group-hover:opacity-100 transition rounded-lg"
-                          title="Remove from history"
-                        >
-                          <Trash2 size={14} />
-                        </button>
-                        <div className="p-1.5 rounded-xl bg-black/5 dark:bg-white/[0.04] text-slate-400 group-hover:text-emerald-500 group-hover:translate-x-0.5 transition">
-                          <ArrowRight size={14} />
-                        </div>
-                      </div>
-                    </div>
+                            <span aria-hidden>·</span>
+                          </>
+                        ) : null}
+                        <span>{timeAgo(tab.lastVisited)}</span>
+                      </span>
+                    </span>
+                    {!editing && <ChevronRight className="size-[18px] shrink-0 text-ink-faint" aria-hidden />}
                   </Link>
-                );
-              })}
-            </div>
-          </section>
-        )}
-      </div>
+                  {editing && (
+                    <IconButton
+                      label={`Remove ${tab.title} from this list`}
+                      tone="danger"
+                      onClick={() => forgetTab(tab.slug)}
+                      className="mr-2"
+                    >
+                      <X className="size-[18px]" />
+                    </IconButton>
+                  )}
+                </div>
+              );
+            })}
+          </Card>
+          {editing && (
+            <p className="px-1 text-[12px] text-ink-faint">
+              Removing a tab only hides it on this device. Anyone with the link can still open it.
+            </p>
+          )}
+        </section>
+      ) : (
+        <section className="grid gap-3 animate-rise-in [animation-delay:60ms]">
+          {features.map(({ icon: Icon, title, body }) => (
+            <Card key={title} className="flex items-start gap-3.5 p-4">
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-500/12 text-brand-600 dark:bg-brand-500/20 dark:text-brand-200">
+                <Icon className="size-[18px]" />
+              </span>
+              <span>
+                <span className="block text-[15px] font-medium text-ink">{title}</span>
+                <span className="mt-0.5 block text-[13px] leading-relaxed text-ink-muted">{body}</span>
+              </span>
+            </Card>
+          ))}
+        </section>
+      )}
 
-      <footer className="text-center pt-8 text-[11px] text-slate-400 dark:text-slate-500 tracking-wide">
-        <span>Evenly</span>
-        <span className="mx-1.5 opacity-40">·</span>
-        <span>Built by <span className="font-semibold text-slate-600 dark:text-slate-300">EJO</span></span>
-      </footer>
+      <footer className="mt-auto pt-12 text-center text-[12px] text-ink-faint">Evenly · Built by EJO</footer>
     </main>
   );
 }
